@@ -45,35 +45,41 @@ pipeline {
         }
 
         stage('4. Automated Unit & Integration Tests') {
-            steps {
-                sh '''
-                    docker network create freshmart-ci-${IMAGE_TAG} || true
-                    docker run -d --name pg-ci-${IMAGE_TAG} \
-                        --network freshmart-ci-${IMAGE_TAG} \
-                        -e POSTGRES_USER=${POSTGRES_USER} \
-                        -e POSTGRES_PASSWORD=${POSTGRES_PASSWORD} \
-                        -e POSTGRES_DB=${POSTGRES_DB} \
-                        -v "${WORKSPACE}/database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
-                        postgres:16-alpine
+         steps {
+             sh '''
+                 docker network create freshmart-ci-${IMAGE_TAG} || true
+                 docker run -d --name pg-ci-${IMAGE_TAG} \
+                     --network freshmart-ci-${IMAGE_TAG} \
+                     -e POSTGRES_USER=${POSTGRES_USER} \
+                     -e POSTGRES_PASSWORD=${POSTGRES_PASSWORD} \
+                     -e POSTGRES_DB=${POSTGRES_DB} \
+                     postgres:16-alpine
 
-                    sleep 8
+                 # Wait until PostgreSQL is ready to accept connections
+                 until docker exec pg-ci-${IMAGE_TAG} pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}; do
+                     sleep 2
+                 done
 
-                    docker run --rm \
-                        --network freshmart-ci-${IMAGE_TAG} \
-                        -e DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pg-ci-${IMAGE_TAG}:5432/${POSTGRES_DB} \
-                        -e RUN_DB_TESTS=true \
-                        ${BACKEND_IMAGE}:${IMAGE_TAG} pytest -v
-                '''
-            }
-            post {
-                always {
-                    sh '''
-                        docker rm -f pg-ci-${IMAGE_TAG} || true
-                        docker network rm freshmart-ci-${IMAGE_TAG} || true
-                    '''
-                }
-            }
-        }
+                 # Load schema & seed data via stdin (avoids host path mount issues)
+                 docker exec -i pg-ci-${IMAGE_TAG} psql -U ${POSTGRES_USER} -d ${POSTGRES_DB} < database/init.sql
+
+                 # Run unit and integration tests
+                 docker run --rm \
+                     --network freshmart-ci-${IMAGE_TAG} \
+                     -e DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pg-ci-${IMAGE_TAG}:5432/${POSTGRES_DB} \
+                     -e RUN_DB_TESTS=true \
+                     ${BACKEND_IMAGE}:${IMAGE_TAG} pytest -v
+             '''
+         }
+         post {
+             always {
+                 sh '''
+                     docker rm -f pg-ci-${IMAGE_TAG} || true
+                     docker network rm freshmart-ci-${IMAGE_TAG} || true
+                 '''
+             }
+         }
+     }
 
         stage('5. Deploy to FreshMart System (Zero-Downtime)') {
             when {
