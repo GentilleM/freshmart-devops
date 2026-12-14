@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FreshMart Kigali - Management Portal</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f4f7f6; color: #1f2933; }
+    header { background: #1b4332; color: #fff; padding: 1rem 2rem; display: flex; justify-content: space-between; align-items: center; }
+    main { max-width: 1050px; margin: 2rem auto; padding: 0 1rem; display: grid; gap: 1.5rem; }
+    .card { background: #fff; border-radius: 8px; padding: 1.25rem; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; }
+    th, td { text-align: left; padding: 0.6rem; border-bottom: 1px solid #e5e7eb; }
+    button { background: #2d6a4f; color: white; border: none; padding: 0.55rem 1rem; border-radius: 5px; cursor: pointer; }
+    button:hover { background: #1b4332; }
+    input, select { padding: 0.45rem; margin-right: 0.5rem; border: 1px solid #cbd5e1; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FreshMart Kigali POS &amp; Inventory</h1>
+    <span id="api-status">Checking API...</span>
+  </header>
+  <main>
+    <section class="card">
+      <h2>Quick POS Checkout</h2>
+      <select id="branch-select"></select>
+      <select id="product-select"></select>
+      <input type="number" id="qty-input" value="1" min="1" style="width:70px;" />
+      <input type="text" id="phone-input" placeholder="Loyalty Phone (+250...)" />
+      <button onclick="submitSale()">Complete Sale</button>
+      <p id="sale-msg"></p>
+    </section>
+
+    <section class="card">
+      <h2>Live Inventory</h2>
+      <table>
+        <thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Price (RWF)</th><th>Stock</th></tr></thead>
+        <tbody id="inventory-body"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Daily Branch Sales Report</h2>
+      <table>
+        <thead><tr><th>Branch</th><th>Transactions</th><th>Revenue (RWF)</th></tr></thead>
+        <tbody id="report-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = "/api";
+
+    async function init() {
+      try {
+        const health = await fetch("/health").then(r => r.json());
+        document.getElementById("api-status").textContent = `API: ${health.status} (v${health.version})`;
+
+        const branches = await fetch(`${API_BASE}/branches`).then(r => r.json());
+        document.getElementById("branch-select").innerHTML = branches.map(
+          b => `<option value="${b.id}">${b.name} (${b.district})</option>`
+        ).join("");
+
+        await refreshData();
+      } catch (e) {
+        document.getElementById("api-status").textContent = "API Offline";
+      }
+    }
+
+    async function refreshData() {
+      const products = await fetch(`${API_BASE}/products`).then(r => r.json());
+      document.getElementById("product-select").innerHTML = products.map(
+        p => `<option value="${p.id}">${p.name} - ${p.unit_price} RWF</option>`
+      ).join("");
+      document.getElementById("inventory-body").innerHTML = products.map(
+        p => `<tr><td>${p.sku}</td><td>${p.name}</td><td>${p.category}</td><td>${p.unit_price}</td><td>${p.stock_qty}</td></tr>`
+      ).join("");
+
+      const report = await fetch(`${API_BASE}/reports/daily-sales`).then(r => r.json());
+      document.getElementById("report-body").innerHTML = report.map(
+        r => `<tr><td>${r.branch}</td><td>${r.transactions}</td><td>${r.revenue_rwf}</td></tr>`
+      ).join("");
+    }
+
+    async function submitSale() {
+      const payload = {
+        branch_id: Number(document.getElementById("branch-select").value),
+        product_id: Number(document.getElementById("product-select").value),
+        quantity: Number(document.getElementById("qty-input").value),
+        customer_phone: document.getElementById("phone-input").value || null
+      };
+      const res = await fetch(`${API_BASE}/pos/sales`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      document.getElementById("sale-msg").textContent = res.ok
+        ? `Sale #${data.sale_id} recorded! Total: ${data.total_amount} RWF | Points earned: ${data.loyalty_points_earned}`
+        : `Error: ${data.detail}`;
+      await refreshData();
+    }
+
+    init();
+  </script>
+</body>
+</html>

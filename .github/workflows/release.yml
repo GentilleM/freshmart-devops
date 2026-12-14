@@ -1,0 +1,106 @@
+name: FreshMart CI/CD & Release Automation
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*.*.*' ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE: ${{ github.repository }}/freshmart-backend
+  FRONTEND_IMAGE: ${{ github.repository }}/freshmart-frontend
+
+jobs:
+  test-and-sast:
+    name: Unit Tests, Integration Tests & SAST
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: freshmart
+          POSTGRES_PASSWORD: freshmart_secret
+          POSTGRES_DB: freshmart_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run SAST (Bandit)
+        run: bandit -r backend/app/ -ll
+
+      - name: Initialize PostgreSQL test schema
+        env:
+          PGPASSWORD: freshmart_secret
+        run: psql -h localhost -U freshmart -d freshmart_db -f database/init.sql
+
+      - name: Run Unit & Integration Tests
+        env:
+          DATABASE_URL: postgresql://freshmart:freshmart_secret@localhost:5432/freshmart_db
+          RUN_DB_TESTS: "true"
+        run: pytest backend/tests -v
+
+  build-and-release:
+    name: Build Images & Publish GitHub Release
+    needs: test-and-sast
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract release version tag
+        id: meta
+        run: echo "VERSION=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Build and push Backend Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE }}:${{ steps.meta.outputs.VERSION }}
+            ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE }}:latest
+
+      - name: Build and push Frontend Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE }}:${{ steps.meta.outputs.VERSION }}
+            ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE }}:latest
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          name: "FreshMart Release ${{ steps.meta.outputs.VERSION }}"

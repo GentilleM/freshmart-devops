@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "freshmart.fullname" . }}-pg-pvc
+spec:
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: {{ .Values.postgres.storageSize }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "freshmart.fullname" . }}-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "freshmart.fullname" . }}-db
+  template:
+    metadata:
+      labels:
+        app: {{ include "freshmart.fullname" . }}-db
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - configMapRef:
+                name: {{ include "freshmart.fullname" . }}-config
+            - secretRef:
+                name: {{ include "freshmart.fullname" . }}-secret
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: pgdata
+          persistentVolumeClaim:
+            claimName: {{ include "freshmart.fullname" . }}-pg-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "freshmart.fullname" . }}-db
+spec:
+  selector:
+    app: {{ include "freshmart.fullname" . }}-db
+  ports:
+    - port: 5432
+      targetPort: 5432

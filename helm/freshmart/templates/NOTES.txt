@@ -1,0 +1,3 @@
+FreshMart Supermarket Management System has been deployed!
+Access the web portal via Minikube:
+  minikube service {{ include "freshmart.fullname" . }}-frontend --url

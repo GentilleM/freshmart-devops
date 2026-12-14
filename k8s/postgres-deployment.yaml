@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: freshmart-db
+  namespace: freshmart
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: freshmart-db
+  template:
+    metadata:
+      labels:
+        app: freshmart-db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - configMapRef:
+                name: freshmart-config
+            - secretRef:
+                name: freshmart-secret
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: pgdata
+          persistentVolumeClaim:
+            claimName: postgres-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: freshmart-db
+  namespace: freshmart
+spec:
+  selector:
+    app: freshmart-db
+  ports:
+    - port: 5432
+      targetPort: 5432

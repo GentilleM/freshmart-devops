@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: freshmart-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-freshmart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-freshmart_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-freshmart_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-freshmart} -d ${POSTGRES_DB:-freshmart_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - freshmart-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: freshmart-backend:${APP_VERSION:-1.0.0}
+    container_name: freshmart-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-freshmart}:${POSTGRES_PASSWORD:-freshmart_secret}@db:5432/${POSTGRES_DB:-freshmart_db}
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    networks:
+      - freshmart-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: freshmart-frontend:${APP_VERSION:-1.0.0}
+    container_name: freshmart-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    networks:
+      - freshmart-net
+
+volumes:
+  postgres_data:
+
+networks:
+  freshmart-net:
+    driver: bridge
